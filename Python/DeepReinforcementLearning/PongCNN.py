@@ -71,11 +71,15 @@ class Qnet(nn.Module):
         linear_shape: List[Tuple[int, int]] - The configuration of the linear decoder layers (in_features, out_features).
         use_gradient: bool - Whether to allow gradient updates for this network.
     """
+
+    
+
     def __init__(self, input_shape, cnn_shape, linear_shape, device, use_gradient: bool = True):
         super().__init__()
         self.input_shape = input_shape
         self.cnn_shape = cnn_shape
         self.linear_shape = linear_shape
+        self.NORMALIZATION_ARRAY = torch.tensor([210, 210, 210, 160]).to(device)
 
         self.assert_shapes()    # Test whether the shapes are compatible
 
@@ -92,7 +96,7 @@ class Qnet(nn.Module):
             linear_layer = nn.Linear(in_features, out_features, device=device)
             self.decoder.append(linear_layer)
             if i < len(linear_shape) - 1:
-                self.encoder.append(nn.ReLU())
+                self.decoder.append(nn.ReLU())
 
         if not self.use_gradient:
             self._freeze_parameters()
@@ -124,6 +128,7 @@ class Qnet(nn.Module):
         return x
 
     def forward(self, x):
+        x = (x / self.NORMALIZATION_ARRAY).mT
         x = self.encode(x)
         x = nn.Flatten()(x)  # Flatten the output before passing to the decoder
         x = self.decode(x)
@@ -152,7 +157,7 @@ class PongCNN(nn.Module):
         self.lr = params.get("lr", 0.001)
         self.tau = params.get("tau", 0.001)
         self.buffer_size = params.get("buffer_size", 10000)
-        self.batch_size = params.get("batch_size", 64)
+        self.batch_size = input_shape[0]
 
         self.Qnet = Qnet(input_shape, cnn_shape, linear_shape, device=self.torch_device, use_gradient=True)
         self.Tnet = Qnet(input_shape, cnn_shape, linear_shape, device=self.torch_device, use_gradient=False)
@@ -211,6 +216,8 @@ class PongCNN(nn.Module):
         self.optimizer.zero_grad()
         loss.backward()
         self.optimizer.step()
+
+        self.update_target_network()
 
     def count_parameters(self):
         return Qnet.count_parameters(self.Qnet)

@@ -5,11 +5,14 @@ import numpy as np
 import gymnasium as gym
 import ale_py
 
+from random_serve_pong import RandomServePong
+
 gym.register_envs(ale_py)
 
 
 def create_abstract_pong(render_mode=None):
-    env = gym.make("PongNoFrameskip-v4", repeat_action_probability=0.25, render_mode=render_mode)
+    env = gym.make("PongNoFrameskip-v4", render_mode=render_mode)
+    env = RandomServePong(env)
     env = AbstractPong(env)
     return env
 
