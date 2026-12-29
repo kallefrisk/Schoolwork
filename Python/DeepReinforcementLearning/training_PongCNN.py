@@ -114,6 +114,7 @@ def train_CNN_agent(
         start_epsilon=EPSILON_START,
         end_epsilon=EPSILON_END,
         decay_epsilon=EPSILON_DECAY,
+        episode_save_intervall=100,
         episodes_per_view=100,
 ) -> PongCNN:
     agent, skip_training = create_pong_agent()
@@ -145,6 +146,9 @@ def train_CNN_agent(
         epsilon = max(end_epsilon, epsilon * decay_epsilon)
         total_rewards.append(total_reward)
 
+        if episode % episode_save_intervall == 0:
+            agent.save_model(f"{MODEL_PATH}_episode_{episode + 1}.pth", f"{HYPERPARAMETERS_PATH}_episode_{episode + 1}.json")
+
         if human_env is not None and episodes_per_view > 0:
             if episode % episodes_per_view == 0 and episode != 0:
                 view_training_progress(agent, human_env)
@@ -164,7 +168,8 @@ for experiment in range(EXPERIMENTS):
                                      start_epsilon=EPSILON_START,
                                      end_epsilon=EPSILON_END,
                                      decay_epsilon=EPSILON_DECAY,
-                                     episodes_per_view=100
+                                     episodes_per_view=100,
+                                     episode_save_intervall=100,
                                      )
     ma10_rewards = compute_MA10(rewards)
 
