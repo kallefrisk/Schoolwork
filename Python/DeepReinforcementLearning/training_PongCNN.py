@@ -1,5 +1,5 @@
 import torch
-import gymnasium as gym
+import os
 import numpy as np
 import seaborn as sns
 import pandas as pd
@@ -12,27 +12,39 @@ import tqdm
 
 
 DEVICE = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-print(f"Using device {torch.cuda.get_device_name()}")
+if torch.cuda.is_available():
+    print(f"Using device {torch.cuda.get_device_name()}")
+else:
+    print("Using CPU")
 
-BATCH_SIZE = 1028 * 8
+BATCH_SIZE = 1024 * 8
 INPUT_SHAPE = (BATCH_SIZE, 4, 4)
-CNN_SHAPE = [(4, 64, 2, 1), (64, 128, 2, 1), (128, 64, 2, 1)]
-LINEAR_SHAPE = [(64, 32), (32, 6)]
+CNN_SHAPE = [(4, 50, 2, 1), (50, 100, 2, 1), (100, 50, 2, 1)]
+LINEAR_SHAPE = [(50, 20), (20, 6)]
 
-EXPERIMENTS = 3
-EPISODES = 2000
+EXPERIMENTS = 1
+EPISODES = 2500
 GAMMA = 0.99
-LR = 0.0025
-TAU = 0.02
+LR = 0.002
+TAU = 0.008
 EPSILON_START = 1.0
 EPSILON_END = 0.01
-EPSILON_DECAY = 0.995
-BUFFER_SIZE = 500000
+EPSILON_DECAY = 0.992
+BUFFER_SIZE = 400000
+UPDATE_INTERVAL = 5 # Set to 1 to update every step
 
 MAX_PARAMETERS = 400000
-PLOT_PATH = "learning_curves/GPU_boosted_PongCNN_MA10"
-MODEL_PATH = "models/GPU_boosted_PongCNN"
-HYPERPARAMETERS_PATH = "models/GPU_boosted_PongCNN_hyperparameters"
+PLOT_FOLDER = "learning_curves"
+PLOT_PATH = os.path.join(PLOT_FOLDER, "quarter_full_GPU_boosted_PongCNN_MA10")
+MODEL_FOLDER = "quarter_full_training_models"
+MODEL_PATH = os.path.join(MODEL_FOLDER, "GPU_boosted_PongCNN")
+HYPERPARAMETERS_PATH = os.path.join(MODEL_FOLDER, "GPU_boosted_PongCNN_hyperparameters")
+
+EPISODES_PER_VIEW = 100
+EPISODES_PER_SAVE = 50
+
+os.makedirs(PLOT_FOLDER, exist_ok=True)
+os.makedirs(MODEL_FOLDER, exist_ok=True)
 
 
 def compute_MA10(returns: list[float]) -> list[float]:
@@ -86,9 +98,11 @@ def create_pong_agent():
     return agent, skip_training
 
 
-def view_training_progress(agent, env, num_games=1):
+def view_training_progress(agent, num_games=1):
     
     agent.eval()
+
+    env = create_abstract_pong(render_mode="human", random_serve=True)
 
     try:
         for _ in range(num_games):
@@ -105,40 +119,45 @@ def view_training_progress(agent, env, num_games=1):
                 done = terminated or truncated
     except KeyboardInterrupt:
         pass
+    finally:
+        env.close()
 
 
 def train_CNN_agent(
         env,
-        human_env=None,
+        experiment,
         num_episodes=EPISODES,
         start_epsilon=EPSILON_START,
         end_epsilon=EPSILON_END,
         decay_epsilon=EPSILON_DECAY,
-        episode_save_intervall=100,
-        episodes_per_view=100,
+        episode_save_intervall=EPISODES_PER_SAVE,
+        episodes_per_view=EPISODES_PER_VIEW,
 ) -> PongCNN:
     agent, skip_training = create_pong_agent()
 
     if skip_training:
-        return agent
+        return agent, []
 
     epsilon = start_epsilon
     total_rewards = []
-    for episode in tqdm.tqdm(range(num_episodes), desc="Training"):
+    for episode in tqdm.tqdm(range(num_episodes), desc=f"Experiment {experiment} || Training"):
 
         agent.train()
 
         state, _ = env.reset()
         done = False
         total_reward = 0
+        total_steps = 0
 
         while not done:
             action = agent.epsilon_greedy_action(state, epsilon)
             next_state, reward, terminated, truncated, _ = env.step(action)
             done = terminated or truncated
 
-            agent.add_transition(state, action, reward, next_state, done)
-            agent.batch_update()
+            agent.add_transition(state, action, reward, next_state, terminated)
+            total_steps += 1
+            if total_steps % UPDATE_INTERVAL == 0:    # Only update every UPDATE_INTERVAL:th step to speed up training
+                agent.batch_update()
 
             state = next_state
             total_reward += reward
@@ -146,31 +165,32 @@ def train_CNN_agent(
         epsilon = max(end_epsilon, epsilon * decay_epsilon)
         total_rewards.append(total_reward)
 
-        if episode % episode_save_intervall == 0:
-            agent.save_model(f"{MODEL_PATH}_episode_{episode + 1}.pth", f"{HYPERPARAMETERS_PATH}_episode_{episode + 1}.json")
+        if (episode + 1) % episode_save_intervall == 0:
+            agent.save_model(f"{MODEL_PATH}_experiment_{experiment}_episode_{episode + 1}.pth", f"{HYPERPARAMETERS_PATH}_experiment_{experiment}_episode_{episode + 1}.pt")
 
-        if human_env is not None and episodes_per_view > 0:
-            if episode % episodes_per_view == 0 and episode != 0:
-                view_training_progress(agent, human_env)
+        if episodes_per_view is not None and episodes_per_view > 0:
+            if (episode + 1) % episodes_per_view == 0:
+                view_training_progress(agent)
 
     return agent, total_rewards
 
 
-env = create_abstract_pong()
-human_env = create_abstract_pong(render_mode="human")
+env = create_abstract_pong(random_serve=True)
 
 experiment_data = []
 
 for experiment in range(EXPERIMENTS):
     agent, rewards = train_CNN_agent(env,
-                                     human_env=human_env,
+                                     experiment=experiment,
                                      num_episodes=EPISODES,
                                      start_epsilon=EPSILON_START,
                                      end_epsilon=EPSILON_END,
                                      decay_epsilon=EPSILON_DECAY,
-                                     episodes_per_view=100,
-                                     episode_save_intervall=100,
+                                     episodes_per_view=EPISODES_PER_VIEW,
+                                     episode_save_intervall=EPISODES_PER_SAVE,
                                      )
+    if not rewards:
+        continue
     ma10_rewards = compute_MA10(rewards)
 
     experiment_data.extend([
@@ -178,8 +198,10 @@ for experiment in range(EXPERIMENTS):
         for ep, ma10 in enumerate(ma10_rewards)
         ])
 
-    agent.save_model(f"{MODEL_PATH}_{experiment + 1}.pth", f"{HYPERPARAMETERS_PATH}_{experiment + 1}.json")
+    agent.save_model(f"{MODEL_PATH}_experiment_{experiment}_episode_{EPISODES}.pth", f"{HYPERPARAMETERS_PATH}_experiment_{experiment}_episode_{EPISODES}.pt")
     print(f"Experiment {experiment + 1}/{EXPERIMENTS} completed. Model saved. Final MA10 reward: {ma10_rewards[-1]:.2f}")
+
+env.close()
 
 GPU_plot_df = pd.DataFrame(experiment_data)
 

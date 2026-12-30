@@ -10,9 +10,10 @@ from random_serve_pong import RandomServePong
 gym.register_envs(ale_py)
 
 
-def create_abstract_pong(render_mode=None):
+def create_abstract_pong(render_mode=None, random_serve=True):
     env = gym.make("PongNoFrameskip-v4", render_mode=render_mode)
-    env = RandomServePong(env)
+    if random_serve:
+        env = RandomServePong(env)
     env = AbstractPong(env)
     return env
 
@@ -51,7 +52,7 @@ class AbstractPong(gym.Wrapper):
         self.posbuf[:] = 0
         self.framebuf, info = self.env.reset()
         # Random starts
-        noops = np.random.random_integers(1, 30)
+        noops = np.random.randint(1, 31)
         for _ in range(noops):
             self.framebuf, _, _, _, info = self.env.step(PongAction.NOOP)
         self.posbuf[-1] = self._get_positions()
